@@ -19,9 +19,9 @@ const AudioPlayer: React.FC<AudioPlayerProps> = ({ audioData, autoPlay = false }
 
     const initAudio = async () => {
       try {
-        const ctx = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 24000 });
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const ctx = new AudioCtx({ sampleRate: 24000 });
         audioContextRef.current = ctx;
-        // Decode the raw PCM/audio data
         const decodedBuffer = await ctx.decodeAudioData(audioData.slice(0));
         bufferRef.current = decodedBuffer;
 
@@ -29,7 +29,7 @@ const AudioPlayer: React.FC<AudioPlayerProps> = ({ audioData, autoPlay = false }
           play();
         }
       } catch (e) {
-        console.error("Error decoding audio", e);
+        console.error('Error decoding audio', e);
       }
     };
 
@@ -45,7 +45,6 @@ const AudioPlayer: React.FC<AudioPlayerProps> = ({ audioData, autoPlay = false }
   const play = () => {
     if (!audioContextRef.current || !bufferRef.current) return;
 
-    // Resume context if suspended (browser policy)
     if (audioContextRef.current.state === 'suspended') {
       audioContextRef.current.resume();
     }
@@ -53,19 +52,20 @@ const AudioPlayer: React.FC<AudioPlayerProps> = ({ audioData, autoPlay = false }
     const source = audioContextRef.current.createBufferSource();
     source.buffer = bufferRef.current;
     source.connect(audioContextRef.current.destination);
-    
-    // Determine start time based on pause
+
     const offset = pausedAtRef.current;
-    
+
     source.start(0, offset);
     startedAtRef.current = audioContextRef.current.currentTime - offset;
     sourceRef.current = source;
-    
+
     source.onended = () => {
-      // Only reset if we reached the end naturally, not if we stopped manually to pause
-      if (audioContextRef.current && audioContextRef.current.currentTime - startedAtRef.current >= (bufferRef.current?.duration || 0)) {
-         setIsPlaying(false);
-         pausedAtRef.current = 0;
+      if (
+        audioContextRef.current &&
+        audioContextRef.current.currentTime - startedAtRef.current >= (bufferRef.current?.duration || 0)
+      ) {
+        setIsPlaying(false);
+        pausedAtRef.current = 0;
       }
     };
 
@@ -93,23 +93,33 @@ const AudioPlayer: React.FC<AudioPlayerProps> = ({ audioData, autoPlay = false }
   if (!audioData) return null;
 
   return (
-    <div className="flex items-center gap-4 bg-brand-50 p-4 rounded-lg border border-brand-200">
+    <div className="flex items-center gap-4 bg-brand-50/80 p-4 rounded-2xl border border-brand-100">
       <button
         onClick={isPlaying ? pause : play}
-        className="w-12 h-12 flex items-center justify-center rounded-full bg-brand-600 text-white hover:bg-brand-700 transition-colors shadow-lg"
+        aria-label={isPlaying ? 'Pause voice guidance' : 'Play voice guidance'}
+        className="w-12 h-12 flex items-center justify-center rounded-full bg-brand-600 text-white hover:bg-brand-700 transition-colors shrink-0"
       >
-        {isPlaying ? <Pause size={20} /> : <Play size={20} className="ml-1" />}
+        {isPlaying ? <Pause size={20} /> : <Play size={20} className="ml-0.5" />}
       </button>
-      
+
       <div className="flex-1">
-        <div className="h-2 bg-brand-200 rounded-full overflow-hidden">
-           {/* Progress bar could be implemented with a requestAnimationFrame loop, keeping it simple for now */}
-           <div className={`h-full bg-brand-500 ${isPlaying ? 'animate-pulse' : ''}`} style={{ width: '100%' }}></div>
+        <div className="h-2 bg-brand-200/80 rounded-full overflow-hidden">
+          <div
+            className={`h-full bg-brand-500 ${isPlaying ? 'animate-pulse' : ''}`}
+            style={{ width: '100%' }}
+          />
         </div>
-        <p className="text-xs text-brand-700 mt-1 font-medium">AI Voice Guidance</p>
+        <p className="text-xs text-brand-800 mt-1.5 font-medium">Guided Voice Session</p>
       </div>
 
-      <button onClick={() => { stop(); play(); }} className="text-brand-600 hover:text-brand-800 p-2">
+      <button
+        onClick={() => {
+          stop();
+          play();
+        }}
+        aria-label="Restart voice guidance"
+        className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-brand-700 hover:bg-brand-100/80 transition-colors"
+      >
         <RotateCcw size={18} />
       </button>
     </div>

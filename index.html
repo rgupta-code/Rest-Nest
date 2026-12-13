@@ -7,34 +7,64 @@
   <meta name="description" content="An AI-powered guided meditation app with custom sessions, YouTube guidance, and EFT tapping assistance.">
   <meta property="og:title" content="RestNest">
   <meta property="og:description" content="An AI-powered guided meditation app with custom sessions, YouTube guidance, and EFT tapping assistance.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
       theme: {
         extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'system-ui', '-apple-system', 'sans-serif'],
+            display: ['"Fraunces"', 'Georgia', 'serif'],
+          },
           colors: {
             brand: {
-              50: '#f0fdfa',
-              100: '#ccfbf1',
-              200: '#99f6e4',
-              300: '#5eead4',
-              400: '#2dd4bf',
-              500: '#14b8a6',
-              600: '#0d9488',
-              700: '#0f766e',
-              800: '#115e59',
-              900: '#134e4a',
+              50: '#eff6ff',
+              100: '#dbeafe',
+              200: '#bfdbfe',
+              300: '#93c5fd',
+              400: '#60a5fa',
+              500: '#2b7de9',
+              600: '#1d64c8',
+              700: '#174ea0',
+              800: '#143d7d',
+              900: '#0f2954',
+            },
+            serene: {
+              canvas: '#f4f8fc',
+              surface: '#ffffff',
+              mist: '#eaf2fa',
+              border: '#d8e6f4',
+              ink: '#0f223a',
+              muted: '#4e6785',
             }
           },
           animation: {
-            'pulse-slow': 'pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+            'pulse-slow': 'pulse 3.6s cubic-bezier(0.4, 0, 0.6, 1) infinite',
           }
         }
       }
     }
   </script>
+  <style>
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+    body {
+      font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+      background-color: #f4f8fc;
+      color: #0f223a;
+      -webkit-font-smoothing: antialiased;
+    }
+  </style>
 </head>
-<body class="bg-slate-50 text-slate-900">
+<body class="bg-serene-canvas text-serene-ink">
   <div id="root"></div>
 <script type="module" src="/index.tsx"></script>
 </body>

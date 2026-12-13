@@ -84,25 +84,43 @@ export const generateMeditationImage = async (
 
 // --- Audio Generation ---
 
-export const generateSpeech = async (text: string): Promise<ArrayBuffer | null> => {
+export interface SpeechGenerationResult {
+  audioBuffer: ArrayBuffer | null;
+  error?: string;
+}
+
+export const generateSpeechWithResult = async (
+  text: string,
+  options?: { voiceName?: 'Puck' | 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr'; voiceStyle?: string }
+): Promise<SpeechGenerationResult> => {
   try {
     const response = await fetch('/api/gemini/speech', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({
+        text,
+        voiceName: options?.voiceName,
+        voiceStyle: options?.voiceStyle,
+      }),
     });
 
     if (!response.ok) {
       const errorMsg = await parseErrorMessage(response, 'Speech generation failed.');
-      console.error('Speech generation failed:', errorMsg);
-      return null;
+      return { audioBuffer: null, error: errorMsg };
     }
 
-    return await response.arrayBuffer();
-  } catch (e) {
-    console.error('Speech generation failed', e);
-    return null;
+    return { audioBuffer: await response.arrayBuffer() };
+  } catch {
+    return { audioBuffer: null, error: 'Unable to reach the voice service right now.' };
   }
+};
+
+export const generateSpeech = async (
+  text: string,
+  options?: { voiceName?: 'Puck' | 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr'; voiceStyle?: string }
+): Promise<ArrayBuffer | null> => {
+  const result = await generateSpeechWithResult(text, options);
+  return result.audioBuffer;
 };
 
 // --- Chat (SSE Streaming) ---

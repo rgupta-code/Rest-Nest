@@ -53,7 +53,8 @@ export function extractApiError(error: unknown): ApiErrorDetails {
   if (rawStatus === 429 || rawMessage.includes('RESOURCE_EXHAUSTED')) {
     return {
       status: 429,
-      message: 'Gemini API rate limit reached. Please try again in a moment.',
+      message:
+        'Free-tier Gemini quota limit reached. Please try again later, or select a billing-enabled API key in Settings > Secrets for higher quota.',
     };
   }
   if (rawStatus === 404 || rawMessage.includes('NOT_FOUND')) {
@@ -75,10 +76,14 @@ export function extractApiError(error: unknown): ApiErrorDetails {
 }
 
 function isRetryableError(error: unknown): boolean {
-  const err = error as { status?: number; code?: number };
+  const err = error as { status?: number; code?: number; message?: string };
   const status = err?.status ?? err?.code;
+  const message = typeof err?.message === 'string' ? err.message : '';
+  if (status === 429 || message.includes('RESOURCE_EXHAUSTED')) {
+    return false;
+  }
   if (typeof status === 'number') {
-    return status === 429 || status >= 500;
+    return status >= 500;
   }
   return true;
 }
@@ -209,7 +214,25 @@ Requirements:
   return `data:image/svg+xml;base64,${base64Svg}`;
 }
 
-export async function generateSpeechServer(text: string): Promise<Buffer | null> {
+const ALLOWED_VOICES = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr']);
+const MAX_TTS_CACHE_ENTRIES = 30;
+const ttsCache = new Map<string, Buffer>();
+
+export async function generateSpeechServer(
+  text: string,
+  options?: { voiceName?: string; voiceStyle?: string }
+): Promise<Buffer | null> {
+  const voiceName = options?.voiceName && ALLOWED_VOICES.has(options.voiceName)
+    ? options.voiceName
+    : 'Fenrir';
+  const style = options?.voiceStyle?.trim() || 'Deep, calm, soothing meditation guide with gentle unhurried pacing';
+
+  const cacheKey = `${voiceName}|${style}|${text}`;
+  const cached = ttsCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
   const response = await withRetry(() =>
     ttsAi.models.generateContent({
       model: TTS_MODEL,
@@ -220,7 +243,7 @@ export async function generateSpeechServer(text: string): Promise<Buffer | null>
             {
               text,
               speechMetadata: {
-                style: 'Deep, calm, soothing meditation guide with gentle unhurried pacing',
+                style,
               },
             },
           ],
@@ -230,7 +253,7 @@ export async function generateSpeechServer(text: string): Promise<Buffer | null>
         responseModalities: ['AUDIO'],
         speechConfig: {
           voiceConfig: {
-            prebuiltVoiceConfig: { voiceName: 'Fenrir' },
+            prebuiltVoiceConfig: { voiceName },
           },
         },
       },
@@ -242,7 +265,13 @@ export async function generateSpeechServer(text: string): Promise<Buffer | null>
     return null;
   }
 
-  return Buffer.from(base64Audio, 'base64');
+  const wavBuffer = Buffer.from(base64Audio, 'base64');
+  if (ttsCache.size >= MAX_TTS_CACHE_ENTRIES) {
+    const oldestKey = ttsCache.keys().next().value;
+    if (oldestKey) ttsCache.delete(oldestKey);
+  }
+  ttsCache.set(cacheKey, wavBuffer);
+  return wavBuffer;
 }
 
 export async function streamChatResponseServer(message: string, history: ChatHistoryItem[]) {

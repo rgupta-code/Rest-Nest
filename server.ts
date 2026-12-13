@@ -161,8 +161,13 @@ async function startServer() {
       return;
     }
 
+    const voiceName = typeof req.body?.voiceName === 'string' ? req.body.voiceName.trim() : undefined;
+    const voiceStyle = typeof req.body?.voiceStyle === 'string' && req.body.voiceStyle.trim().length <= 240
+      ? req.body.voiceStyle.trim()
+      : undefined;
+
     try {
-      const wavBuffer = await generateSpeechServer(text);
+      const wavBuffer = await generateSpeechServer(text, { voiceName, voiceStyle });
       if (!wavBuffer) {
         res.status(502).json({ error: 'Audio synthesis did not return audio data.' });
         return;
@@ -171,8 +176,12 @@ async function startServer() {
       res.setHeader('Cache-Control', 'no-store');
       res.send(wavBuffer);
     } catch (error) {
-      console.error('Speech generation error:', error);
       const { status, message } = extractApiError(error);
+      if (status === 429) {
+        console.warn('Speech generation quota reached (429).');
+      } else {
+        console.error('Speech generation error:', error);
+      }
       res.status(status).json({ error: message });
     }
   });

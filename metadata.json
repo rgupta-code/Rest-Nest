@@ -1,0 +1,11 @@
+{
+  "name": "RestNest",
+  "description": "An AI-powered guided meditation app with custom sessions, YouTube guidance, and EFT tapping assistance.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

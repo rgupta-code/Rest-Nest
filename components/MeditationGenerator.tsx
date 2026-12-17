@@ -65,13 +65,14 @@ const MeditationGenerator: React.FC = () => {
     setStatusText('Crafting your unique meditation script...');
 
     try {
+      const imagePromise = generateMeditationImage(topic, imageSize);
       const generatedScript = await generateMeditationScript(topic, duration);
       setScript(generatedScript);
 
-      setStatusText('Visualizing and voicing your session...');
+      setStatusText('Voicing your meditation session...');
 
       const [img, speechResult] = await Promise.all([
-        generateMeditationImage(topic, imageSize),
+        imagePromise,
         generateSpeechWithResult(generatedScript),
       ]);
 
@@ -108,7 +109,7 @@ const MeditationGenerator: React.FC = () => {
             <Wand2 size={28} />
           </div>
           <h2 className="font-display text-3xl font-medium text-serene-ink tracking-tight text-balance">
-            Create Your Sanctuary
+            Create a Meditation
           </h2>
           <p className="text-serene-muted mt-2 text-sm sm:text-base">
             Describe what you need right now, and RestNest will craft a calm, tailored session for you.

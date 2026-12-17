@@ -69,8 +69,8 @@ export const generateMeditationImage = async (
     });
 
     if (!response.ok) {
-      const errorMsg = await parseErrorMessage(response, 'Image generation failed.');
-      console.error('Image generation failed:', errorMsg);
+      const errorMsg = await parseErrorMessage(response, `Request failed (HTTP ${response.status}).`);
+      console.warn('Meditation visual generation failed:', errorMsg);
       return null;
     }
 

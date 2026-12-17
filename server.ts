@@ -205,17 +205,18 @@ async function startServer() {
     res.flushHeaders();
 
     let clientDisconnected = false;
-    req.on('close', () => {
-      clientDisconnected = true;
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        clientDisconnected = true;
+      }
     });
 
     try {
       const stream = await streamChatResponseServer(message, history);
-      for await (const chunk of stream) {
+      for await (const event of stream) {
         if (clientDisconnected) break;
-        const text = chunk.text || '';
-        if (text) {
-          res.write(`data: ${JSON.stringify({ text })}\n\n`);
+        if (event.event_type === 'step.delta' && event.delta.type === 'text' && event.delta.text) {
+          res.write(`data: ${JSON.stringify({ text: event.delta.text })}\n\n`);
         }
       }
       if (!clientDisconnected) {

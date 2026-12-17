@@ -15,41 +15,37 @@ import { EFT_STEPS, EFTStep } from '../types';
 import EFTInstructorStage from './EFTInstructorStage';
 
 const PACE_OPTIONS = [
-  { id: 'slow', label: 'Slow', bpm: 78 },
-  { id: 'steady', label: 'Steady', bpm: 98 },
-  { id: 'brisk', label: 'Brisk', bpm: 118 },
+  { id: 'slow', label: 'Slow', playbackRate: 0.9 },
+  { id: 'steady', label: 'Steady', playbackRate: 1.15 },
+  { id: 'brisk', label: 'Brisk', playbackRate: 1.4 },
 ] as const;
 
-function pickSereneVoice(): SpeechSynthesisVoice | null {
+function pickSereneFallbackVoice(): SpeechSynthesisVoice | null {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     return null;
   }
   const voices = window.speechSynthesis.getVoices();
   if (!voices.length) return null;
 
-  const preferredNames = [
+  const preferredPatterns = [
+    'Microsoft Ava Online (Natural)',
+    'Microsoft Aria Online (Natural)',
+    'Microsoft Jenny Online (Natural)',
+    'Google UK English Female',
     'Google US English',
     'Samantha',
-    'Karen',
-    'Moira',
     'Serena',
     'Ava',
-    'Allison',
-    'Microsoft Aria',
-    'Microsoft Jenny',
-    'Microsoft Zira',
+    'Moira',
+    'Karen',
   ];
 
-  for (const preferred of preferredNames) {
-    const match = voices.find((v) => v.name.includes(preferred));
+  for (const pattern of preferredPatterns) {
+    const match = voices.find((v) => v.name.includes(pattern));
     if (match) return match;
   }
 
-  return (
-    voices.find((v) => v.lang.toLowerCase().startsWith('en') && v.localService) ||
-    voices.find((v) => v.lang.toLowerCase().startsWith('en')) ||
-    voices[0]
-  );
+  return voices.find((v) => v.lang.toLowerCase().startsWith('en')) || voices[0];
 }
 
 const getMotionScore = (
@@ -88,7 +84,7 @@ const EFTTapping: React.FC = () => {
   const [completedSteps, setCompletedSteps] = useState<Set<string>>(new Set());
   const [roundComplete, setRoundComplete] = useState(false);
 
-  // Voice playback state (instant, zero-quota live browser speech synthesis)
+  // Kind studio-recorded AI voice playback state
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [speechLevel, setSpeechLevel] = useState(0);
   const [voiceFinishedForStep, setVoiceFinishedForStep] = useState(false);
@@ -101,10 +97,10 @@ const EFTTapping: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
 
+  const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
   const speakRequestIdRef = useRef(0);
   const cadenceTimerRef = useRef<number | null>(null);
   const safetyEndTimerRef = useRef<number | null>(null);
-  const syllablePulseRef = useRef(0);
 
   const currentStep: EFTStep = EFT_STEPS[currentStepIndex];
   const currentPace = PACE_OPTIONS.find((p) => p.id === paceId) ?? PACE_OPTIONS[1];
@@ -119,6 +115,13 @@ const EFTTapping: React.FC = () => {
     if (safetyEndTimerRef.current !== null) {
       window.clearTimeout(safetyEndTimerRef.current);
       safetyEndTimerRef.current = null;
+    }
+    if (voiceAudioRef.current) {
+      voiceAudioRef.current.pause();
+      voiceAudioRef.current.currentTime = 0;
+      voiceAudioRef.current.onended = null;
+      voiceAudioRef.current.onerror = null;
+      voiceAudioRef.current.onplaying = null;
     }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
@@ -135,33 +138,17 @@ const EFTTapping: React.FC = () => {
         return;
       }
 
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-        setVoiceFinishedForStep(true);
-        return;
-      }
-
       const requestId = speakRequestIdRef.current;
       setVoiceFinishedForStep(false);
-
-      const utterance = new SpeechSynthesisUtterance(step.spokenGuidance);
-      const sereneVoice = pickSereneVoice();
-      if (sereneVoice) {
-        utterance.voice = sereneVoice;
-      }
-      utterance.rate = 0.88;
-      utterance.pitch = 0.98;
-      utterance.volume = 1;
 
       const startCadence = () => {
         if (cadenceTimerRef.current !== null) return;
         let phase = 0;
         cadenceTimerRef.current = window.setInterval(() => {
           if (speakRequestIdRef.current !== requestId) return;
-          phase += 0.55;
-          const base = 0.34 + Math.abs(Math.sin(phase)) * 0.38;
-          const boosted = Math.min(1, base + syllablePulseRef.current * 0.35);
-          syllablePulseRef.current *= 0.6;
-          setSpeechLevel(boosted);
+          phase += 0.48;
+          const level = 0.28 + Math.abs(Math.sin(phase)) * 0.56;
+          setSpeechLevel(level);
         }, 75);
       };
 
@@ -180,34 +167,58 @@ const EFTTapping: React.FC = () => {
         setVoiceFinishedForStep(true);
       };
 
-      utterance.onstart = () => {
+      const fallbackSpeak = () => {
+        if (speakRequestIdRef.current !== requestId) return;
+        if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+          finish();
+          return;
+        }
+        const utterance = new SpeechSynthesisUtterance(step.spokenGuidance);
+        const voice = pickSereneFallbackVoice();
+        if (voice) utterance.voice = voice;
+        utterance.rate = 0.85;
+        utterance.pitch = 0.96;
+        utterance.volume = 0.88;
+        utterance.onstart = () => {
+          if (speakRequestIdRef.current !== requestId) return;
+          setIsSpeaking(true);
+          startCadence();
+        };
+        utterance.onend = finish;
+        utterance.onerror = finish;
+        safetyEndTimerRef.current = window.setTimeout(finish, 14000);
+        window.speechSynthesis.speak(utterance);
+      };
+
+      const audio = voiceAudioRef.current;
+      if (!audio) {
+        fallbackSpeak();
+        return;
+      }
+
+      audio.src = step.audioUrl;
+      audio.volume = 0.92;
+      audio.onplaying = () => {
         if (speakRequestIdRef.current !== requestId) return;
         setIsSpeaking(true);
         startCadence();
       };
-
-      utterance.onboundary = () => {
-        syllablePulseRef.current = 1;
+      audio.onended = finish;
+      audio.onerror = () => {
+        if (speakRequestIdRef.current !== requestId) return;
+        fallbackSpeak();
       };
 
-      utterance.onend = finish;
-      utterance.onerror = finish;
+      // Safety fallback if playback is stalled
+      safetyEndTimerRef.current = window.setTimeout(finish, 16000);
 
-      // Safety fallback timer in case a browser speech engine drops onend
-      const estimatedMs = Math.max(6000, step.spokenGuidance.split(/\s+/).length * 520 + 2500);
-      safetyEndTimerRef.current = window.setTimeout(finish, estimatedMs);
-
-      window.speechSynthesis.speak(utterance);
+      void audio.play().catch(() => {
+        if (speakRequestIdRef.current !== requestId) return;
+        fallbackSpeak();
+      });
     },
     [isMuted, stopVoicePlayback]
   );
-
-  // Preload browser voices list on mount
-  useEffect(() => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.getVoices();
-    }
-  }, []);
 
   // Stop voice immediately when muted
   useEffect(() => {
@@ -237,11 +248,12 @@ const EFTTapping: React.FC = () => {
     };
   }, [stopVoicePlayback]);
 
-  // Auto-advance once BOTH spoken guidance finished AND recommended taps are reached
+  // Auto-advance after 3 rounds of 6 taps (and spoken guidance has finished)
   useEffect(() => {
     if (!isPlaying || !autoAdvance) return;
-    const minimumTapsReached = tapCount >= currentStep.recommendedTaps;
-    const readyToAdvance = minimumTapsReached && (voiceFinishedForStep || isMuted);
+    const requiredTaps = currentStep.tapsPerRound * currentStep.recommendedRounds;
+    const roundsCompleted = tapCount >= requiredTaps;
+    const readyToAdvance = roundsCompleted && (voiceFinishedForStep || isMuted);
 
     if (!readyToAdvance) return;
 
@@ -254,7 +266,7 @@ const EFTTapping: React.FC = () => {
         setIsPlaying(false);
         setRoundComplete(true);
       }
-    }, 900);
+    }, 650);
 
     return () => window.clearTimeout(timer);
   }, [autoAdvance, currentStep, currentStepIndex, isMuted, isPlaying, tapCount, voiceFinishedForStep]);
@@ -288,7 +300,7 @@ const EFTTapping: React.FC = () => {
         setCameraError(null);
       } catch {
         if (!cancelled) {
-          setCameraError('Camera access was not granted. You can keep practicing with the animated instructor.');
+          setCameraError('Camera unavailable. Follow the guided video above.');
         }
       }
     };
@@ -409,15 +421,15 @@ const EFTTapping: React.FC = () => {
   }, []);
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <p className="text-sm font-medium text-brand-600 mb-1">Guided Meridian Release</p>
-          <h2 className="font-display text-3xl sm:text-4xl font-medium text-serene-ink tracking-tight text-balance">
-            EFT Tapping Studio
-          </h2>
-        </div>
+    <div className="max-w-6xl mx-auto space-y-5">
+      {/* Persistent Audio Element for kind non-robotic guided voice */}
+      <audio ref={voiceAudioRef} preload="auto" className="hidden" />
+
+      {/* Compact Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <h2 className="font-display text-3xl font-medium text-serene-ink tracking-tight">
+          EFT Tapping
+        </h2>
 
         <div className="flex flex-wrap items-center gap-3">
           {/* Pace Segmented Control */}
@@ -446,27 +458,25 @@ const EFTTapping: React.FC = () => {
             }`}
           >
             <Camera size={17} />
-            {showCamera ? 'Hide Mirror' : 'Practice Mirror'}
+            {showCamera ? 'Hide Mirror' : 'Mirror'}
           </button>
         </div>
       </div>
 
       {/* Main Two-Zone Interactive Stage + Guided Deck */}
       <div className="grid lg:grid-cols-12 gap-6 items-stretch">
-        {/* Left Zone: Live Animated Instructor Stage */}
+        {/* Left Zone: Pre-Recorded Silent Video Instructor Stage */}
         <div className="lg:col-span-7 flex flex-col gap-4">
           <EFTInstructorStage
             currentStep={currentStep}
             stepIndex={currentStepIndex}
             isPlaying={isPlaying}
             isSpeaking={isSpeaking}
-            isLoadingVoice={false}
             isMuted={isMuted}
             speechLevel={speechLevel}
-            tapBpm={currentPace.bpm}
+            playbackRate={currentPace.playbackRate}
             tapCount={tapCount}
             onTapBeat={handleTapBeat}
-            onSelectStep={handleSelectStep}
           />
 
           {/* Optional Practice Camera Mirror Drawer */}
@@ -474,19 +484,19 @@ const EFTTapping: React.FC = () => {
             <div className="bg-white rounded-2xl border border-serene-border p-4">
               <div className="flex items-center justify-between mb-3">
                 <div className="text-sm font-semibold text-serene-ink">
-                  Practice Mirror
+                  Mirror
                   <span className="mx-2 text-serene-border" aria-hidden="true">·</span>
                   <span className="font-normal text-serene-muted">
                     {cameraError
                       ? 'Unavailable'
                       : cameraMotionDetected
                         ? 'Tapping detected'
-                        : 'Align with highlighted zone'}
+                        : 'Align with circle'}
                   </span>
                 </div>
                 <button
                   onClick={() => setShowCamera(false)}
-                  aria-label="Close practice mirror"
+                  aria-label="Close mirror"
                   className="p-2 rounded-lg text-serene-muted hover:text-serene-ink hover:bg-serene-mist transition-colors"
                 >
                   <X size={16} />
@@ -494,7 +504,7 @@ const EFTTapping: React.FC = () => {
               </div>
 
               {cameraError ? (
-                <p className="text-sm text-serene-muted py-3">{cameraError}</p>
+                <p className="text-sm text-serene-muted py-2">{cameraError}</p>
               ) : (
                 <div className="relative aspect-video rounded-xl overflow-hidden bg-brand-900">
                   <video ref={videoRef} autoPlay playsInline muted className="hidden" />
@@ -519,14 +529,14 @@ const EFTTapping: React.FC = () => {
           )}
         </div>
 
-        {/* Right Zone: Controls, Spoken Affirmation & Meridian Sequence */}
-        <div className="lg:col-span-5 bg-white rounded-3xl border border-serene-border p-6 flex flex-col justify-between gap-6">
+        {/* Right Zone: Concise Guided Controls & Affirmation */}
+        <div className="lg:col-span-5 bg-white rounded-3xl border border-serene-border p-6 flex flex-col justify-between gap-5">
           <div className="space-y-5">
-            {/* Step Metadata & Title */}
+            {/* Step Metadata & Concise Cue */}
             <div>
               <div className="flex items-center justify-between text-xs text-serene-muted mb-2">
                 <span className="tabular-nums">
-                  Step {currentStepIndex + 1} of {EFT_STEPS.length} · {currentStep.recommendedTaps} taps
+                  {currentStepIndex + 1} / {EFT_STEPS.length} · {currentStep.recommendedRounds} rounds × {currentStep.tapsPerRound} taps
                 </span>
                 <label className="inline-flex items-center gap-2 cursor-pointer select-none">
                   <input
@@ -541,14 +551,13 @@ const EFTTapping: React.FC = () => {
               <h3 className="font-display text-2xl font-medium text-serene-ink">
                 {currentStep.name}
               </h3>
-              <p className="text-sm text-serene-muted leading-relaxed mt-2">
+              <p className="text-sm text-serene-muted mt-1.5">
                 {currentStep.instruction}
               </p>
             </div>
 
             {/* Spoken Affirmation Card */}
-            <div className="p-4 rounded-2xl bg-brand-50/80 border border-brand-100 space-y-1.5">
-              <p className="text-xs font-semibold text-brand-700">Say aloud with the instructor</p>
+            <div className="p-4 rounded-2xl bg-brand-50/80 border border-brand-100">
               <p className="font-display text-lg text-brand-900 leading-snug">
                 “{currentStep.affirmation}”
               </p>
@@ -557,63 +566,66 @@ const EFTTapping: React.FC = () => {
             {/* Round Complete Banner */}
             {roundComplete && (
               <div className="p-4 rounded-2xl bg-brand-900 text-white flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <CheckCircle2 size={22} className="text-sky-300 shrink-0" />
-                  <div>
-                    <p className="text-sm font-semibold">Full round complete</p>
-                    <p className="text-xs text-brand-200">Take a slow deep breath in and exhale.</p>
-                  </div>
+                <div className="flex items-center gap-2.5">
+                  <CheckCircle2 size={20} className="text-sky-300 shrink-0" />
+                  <p className="text-sm font-semibold">Session complete</p>
                 </div>
                 <button
                   onClick={handleRestartRound}
                   className="px-3 py-2 text-xs font-semibold bg-white text-brand-900 rounded-lg hover:bg-brand-50 transition-colors whitespace-nowrap shrink-0"
                 >
-                  Repeat Round
+                  Repeat
                 </button>
               </div>
             )}
 
-            {/* Primary Playback Controls */}
-            <div className="space-y-3">
+            {/* Primary Playback Controls — Single Compact Row */}
+            <div className="flex items-center gap-2">
               <button
                 onClick={handleTogglePlay}
-                className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-semibold text-sm transition-colors flex items-center justify-center gap-2 shadow-sm whitespace-nowrap"
+                className="flex-1 min-w-0 min-h-[46px] px-4 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-semibold text-sm transition-colors flex items-center justify-center gap-2 shadow-sm whitespace-nowrap"
               >
                 {isPlaying ? (
                   <>
-                    <Pause size={18} />
-                    Pause Guided Session
+                    <Pause size={17} className="shrink-0" />
+                    <span className="truncate">Pause</span>
                   </>
                 ) : (
                   <>
-                    <Play size={18} />
-                    {roundComplete ? 'Start Another Round' : 'Start Guided Session'}
+                    <Play size={17} className="shrink-0" />
+                    <span className="truncate">
+                      {roundComplete ? 'Restart' : 'Start'}
+                    </span>
                   </>
                 )}
               </button>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  onClick={() => speakStep(currentStep)}
-                  disabled={isMuted}
-                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-serene-mist hover:bg-brand-100/70 text-brand-800 text-sm font-medium transition-colors flex items-center justify-center gap-2 disabled:opacity-45 whitespace-nowrap"
-                >
-                  <RotateCcw size={16} />
-                  Repeat Voice
-                </button>
-                <button
-                  onClick={() => setIsMuted((prev) => !prev)}
-                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-serene-mist hover:bg-brand-100/70 text-brand-800 text-sm font-medium transition-colors flex items-center justify-center gap-2 whitespace-nowrap"
-                >
-                  {isMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
-                  {isMuted ? 'Unmute Voice' : 'Mute Voice'}
-                </button>
-              </div>
+              <button
+                onClick={() => speakStep(currentStep)}
+                disabled={isMuted}
+                title="Repeat voice guidance"
+                aria-label="Repeat voice guidance"
+                className="w-[46px] h-[46px] rounded-xl bg-serene-mist hover:bg-brand-100/70 text-brand-800 transition-colors flex items-center justify-center disabled:opacity-45 shrink-0"
+              >
+                <RotateCcw size={18} />
+              </button>
+
+              <button
+                onClick={() => setIsMuted((prev) => !prev)}
+                title={isMuted ? 'Unmute voice' : 'Mute voice'}
+                aria-label={isMuted ? 'Unmute voice' : 'Mute voice'}
+                className={`w-[46px] h-[46px] rounded-xl transition-colors flex items-center justify-center shrink-0 ${
+                  isMuted
+                    ? 'bg-brand-100 text-brand-900 hover:bg-brand-200/70'
+                    : 'bg-serene-mist hover:bg-brand-100/70 text-brand-800'
+                }`}
+              >
+                {isMuted ? <VolumeX size={18} /> : <Volume2 size={18} />}
+              </button>
             </div>
 
-            {/* Interactive 8-Point Meridian Sequence */}
+            {/* Interactive 8-Point Grid */}
             <div className="pt-4 border-t border-serene-border">
-              <p className="text-xs font-semibold text-serene-muted mb-2.5">Meridian sequence</p>
               <div className="grid grid-cols-2 gap-1.5">
                 {EFT_STEPS.map((step, idx) => {
                   const isActive = idx === currentStepIndex;
@@ -658,7 +670,7 @@ const EFTTapping: React.FC = () => {
               onClick={handleNext}
               className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-brand-900 hover:bg-brand-800 text-white font-medium text-sm transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap"
             >
-              {currentStepIndex === EFT_STEPS.length - 1 ? 'Complete Round' : 'Next Point'}
+              {currentStepIndex === EFT_STEPS.length - 1 ? 'Finish' : 'Next'}
               <ChevronRight size={17} />
             </button>
           </div>

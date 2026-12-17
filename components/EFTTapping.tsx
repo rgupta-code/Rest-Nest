@@ -80,14 +80,20 @@ const EFTTapping: React.FC = () => {
   const [autoAdvance, setAutoAdvance] = useState(true);
   const [isMuted, setIsMuted] = useState(false);
   const [paceId, setPaceId] = useState<(typeof PACE_OPTIONS)[number]['id']>('steady');
-  const [tapCount, setTapCount] = useState(0);
+  const [tapProgress, setTapProgress] = useState<{ stepId: string; count: number }>({
+    stepId: EFT_STEPS[0].id,
+    count: 0,
+  });
   const [completedSteps, setCompletedSteps] = useState<Set<string>>(new Set());
   const [roundComplete, setRoundComplete] = useState(false);
 
   // Kind studio-recorded AI voice playback state
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [speechLevel, setSpeechLevel] = useState(0);
-  const [voiceFinishedForStep, setVoiceFinishedForStep] = useState(false);
+  const [voiceCompletion, setVoiceCompletion] = useState<{ stepId: string; finished: boolean }>({
+    stepId: EFT_STEPS[0].id,
+    finished: false,
+  });
 
   // Optional practice camera mirror
   const [showCamera, setShowCamera] = useState(false);
@@ -97,13 +103,99 @@ const EFTTapping: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
 
-  const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
+  // Persistent Web Audio API context & decoded buffer cache so auto-advance steps never hit browser autoplay blocks
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const activeSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const rawAudioCacheRef = useRef<Map<string, ArrayBuffer>>(new Map());
+  const decodedAudioCacheRef = useRef<Map<string, AudioBuffer>>(new Map());
+  const fallbackAudioRef = useRef<HTMLAudioElement | null>(null);
+
   const speakRequestIdRef = useRef(0);
   const cadenceTimerRef = useRef<number | null>(null);
   const safetyEndTimerRef = useRef<number | null>(null);
 
   const currentStep: EFTStep = EFT_STEPS[currentStepIndex];
   const currentPace = PACE_OPTIONS.find((p) => p.id === paceId) ?? PACE_OPTIONS[1];
+  const tapCount = tapProgress.stepId === currentStep.id ? tapProgress.count : 0;
+  const voiceFinishedForStep =
+    voiceCompletion.stepId === currentStep.id ? voiceCompletion.finished : false;
+
+  const ensureUnlockedAudioContext = useCallback((): AudioContext | null => {
+    if (typeof window === 'undefined') return null;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return null;
+
+    if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+      audioCtxRef.current = new AudioCtx();
+    }
+    const ctx = audioCtxRef.current;
+
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+
+    // Play a 1-sample silent buffer inside user interactions to permanently unlock iOS/Safari audio
+    try {
+      const silent = ctx.createBuffer(1, 1, 22050);
+      const node = ctx.createBufferSource();
+      node.buffer = silent;
+      node.connect(ctx.destination);
+      node.start(0);
+    } catch {
+      // Ignore if context is not yet ready
+    }
+
+    return ctx;
+  }, []);
+
+  const loadDecodedStepAudio = useCallback(
+    async (step: EFTStep, ctx: AudioContext): Promise<AudioBuffer | null> => {
+      const existing = decodedAudioCacheRef.current.get(step.id);
+      if (existing) return existing;
+
+      let raw = rawAudioCacheRef.current.get(step.id);
+      if (!raw) {
+        const res = await fetch(step.audioUrl);
+        if (!res.ok) return null;
+        raw = await res.arrayBuffer();
+        rawAudioCacheRef.current.set(step.id, raw);
+      }
+
+      // Copy buffer before decodeAudioData because decoding detaches the input ArrayBuffer
+      const decoded = await ctx.decodeAudioData(raw.slice(0));
+      decodedAudioCacheRef.current.set(step.id, decoded);
+      return decoded;
+    },
+    []
+  );
+
+  // Preload all 8 voice clips silently in the background so transitions are instantaneous
+  useEffect(() => {
+    let cancelled = false;
+    const preloadAll = async () => {
+      for (const step of EFT_STEPS) {
+        if (cancelled) return;
+        if (rawAudioCacheRef.current.has(step.id)) continue;
+        try {
+          const res = await fetch(step.audioUrl);
+          if (res.ok) {
+            const buf = await res.arrayBuffer();
+            if (!cancelled) {
+              rawAudioCacheRef.current.set(step.id, buf);
+            }
+          }
+        } catch {
+          // Ignore prefetch errors; step loader will retry if needed
+        }
+      }
+    };
+    void preloadAll();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const stopVoicePlayback = useCallback(() => {
     speakRequestIdRef.current += 1;
@@ -116,30 +208,49 @@ const EFTTapping: React.FC = () => {
       window.clearTimeout(safetyEndTimerRef.current);
       safetyEndTimerRef.current = null;
     }
-    if (voiceAudioRef.current) {
-      voiceAudioRef.current.pause();
-      voiceAudioRef.current.currentTime = 0;
-      voiceAudioRef.current.onended = null;
-      voiceAudioRef.current.onerror = null;
-      voiceAudioRef.current.onplaying = null;
+
+    if (activeSourceRef.current) {
+      const source = activeSourceRef.current;
+      activeSourceRef.current = null;
+      source.onended = null;
+      try {
+        source.stop();
+      } catch {
+        // Ignore if already stopped
+      }
+      try {
+        source.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
     }
+
+    if (fallbackAudioRef.current) {
+      fallbackAudioRef.current.pause();
+      fallbackAudioRef.current.currentTime = 0;
+      fallbackAudioRef.current.onended = null;
+      fallbackAudioRef.current.onerror = null;
+      fallbackAudioRef.current.onplaying = null;
+    }
+
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
+
     setIsSpeaking(false);
     setSpeechLevel(0);
   }, []);
 
   const speakStep = useCallback(
-    (step: EFTStep) => {
+    async (step: EFTStep) => {
       stopVoicePlayback();
       if (isMuted) {
-        setVoiceFinishedForStep(true);
+        setVoiceCompletion({ stepId: step.id, finished: true });
         return;
       }
 
       const requestId = speakRequestIdRef.current;
-      setVoiceFinishedForStep(false);
+      setVoiceCompletion({ stepId: step.id, finished: false });
 
       const startCadence = () => {
         if (cadenceTimerRef.current !== null) return;
@@ -161,13 +272,46 @@ const EFTTapping: React.FC = () => {
           window.clearTimeout(safetyEndTimerRef.current);
           safetyEndTimerRef.current = null;
         }
+        if (activeSourceRef.current) {
+          activeSourceRef.current.onended = null;
+          activeSourceRef.current = null;
+        }
         if (speakRequestIdRef.current !== requestId) return;
         setIsSpeaking(false);
         setSpeechLevel(0);
-        setVoiceFinishedForStep(true);
+        setVoiceCompletion({ stepId: step.id, finished: true });
       };
 
       const fallbackSpeak = () => {
+        if (speakRequestIdRef.current !== requestId) return;
+
+        // Try HTMLAudioElement first, then Web Speech API
+        const el = fallbackAudioRef.current;
+        if (el) {
+          el.src = step.audioUrl;
+          el.volume = 0.92;
+          el.onplaying = () => {
+            if (speakRequestIdRef.current !== requestId) return;
+            setIsSpeaking(true);
+            startCadence();
+          };
+          el.onended = finish;
+          el.onerror = () => {
+            if (speakRequestIdRef.current !== requestId) return;
+            runSpeechSynthFallback();
+          };
+          safetyEndTimerRef.current = window.setTimeout(finish, 15000);
+          void el.play().catch(() => {
+            if (speakRequestIdRef.current !== requestId) return;
+            runSpeechSynthFallback();
+          });
+          return;
+        }
+
+        runSpeechSynthFallback();
+      };
+
+      const runSpeechSynthFallback = () => {
         if (speakRequestIdRef.current !== requestId) return;
         if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
           finish();
@@ -190,63 +334,95 @@ const EFTTapping: React.FC = () => {
         window.speechSynthesis.speak(utterance);
       };
 
-      const audio = voiceAudioRef.current;
-      if (!audio) {
-        fallbackSpeak();
-        return;
-      }
+      try {
+        const ctx = ensureUnlockedAudioContext();
+        if (!ctx) {
+          fallbackSpeak();
+          return;
+        }
 
-      audio.src = step.audioUrl;
-      audio.volume = 0.92;
-      audio.onplaying = () => {
+        if (ctx.state === 'suspended') {
+          await ctx.resume();
+        }
         if (speakRequestIdRef.current !== requestId) return;
+
+        const audioBuffer = await loadDecodedStepAudio(step, ctx);
+        if (speakRequestIdRef.current !== requestId) return;
+
+        if (!audioBuffer) {
+          fallbackSpeak();
+          return;
+        }
+
+        const source = ctx.createBufferSource();
+        source.buffer = audioBuffer;
+
+        const gainNode = ctx.createGain();
+        gainNode.gain.value = 0.92;
+        source.connect(gainNode);
+        gainNode.connect(ctx.destination);
+
+        activeSourceRef.current = source;
+        source.onended = finish;
+
+        const durationMs = Math.ceil((audioBuffer.duration + 1.5) * 1000);
+        safetyEndTimerRef.current = window.setTimeout(finish, durationMs);
+
         setIsSpeaking(true);
         startCadence();
-      };
-      audio.onended = finish;
-      audio.onerror = () => {
-        if (speakRequestIdRef.current !== requestId) return;
-        fallbackSpeak();
-      };
-
-      // Safety fallback if playback is stalled
-      safetyEndTimerRef.current = window.setTimeout(finish, 16000);
-
-      void audio.play().catch(() => {
-        if (speakRequestIdRef.current !== requestId) return;
-        fallbackSpeak();
-      });
+        source.start(0);
+      } catch {
+        if (speakRequestIdRef.current === requestId) {
+          fallbackSpeak();
+        }
+      }
     },
-    [isMuted, stopVoicePlayback]
+    [ensureUnlockedAudioContext, isMuted, loadDecodedStepAudio, stopVoicePlayback]
   );
 
   // Stop voice immediately when muted
   useEffect(() => {
     if (isMuted) {
       stopVoicePlayback();
-      setVoiceFinishedForStep(true);
+      setVoiceCompletion({ stepId: currentStep.id, finished: true });
     }
-  }, [isMuted, stopVoicePlayback]);
+  }, [currentStep.id, isMuted, stopVoicePlayback]);
 
   // Speak step whenever playing & step changes
   useEffect(() => {
     if (!isPlaying) return;
 
-    setTapCount(0);
-    setVoiceFinishedForStep(isMuted);
+    setTapProgress({ stepId: currentStep.id, count: 0 });
+    setVoiceCompletion({ stepId: currentStep.id, finished: isMuted });
 
     if (!isMuted) {
-      speakStep(currentStep);
+      void speakStep(currentStep);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentStepIndex, isPlaying]);
 
-  // Clean up on unmount
+  // Clean up audio context and timers on unmount
   useEffect(() => {
     return () => {
       stopVoicePlayback();
+      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+        void audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+      }
     };
   }, [stopVoicePlayback]);
+
+  const advanceTimerRef = useRef<number | null>(null);
+
+  // Clear pending auto-advance timer when playback stops, auto-advance disables, or step changes
+  useEffect(() => {
+    return () => {
+      if (advanceTimerRef.current !== null) {
+        window.clearTimeout(advanceTimerRef.current);
+        advanceTimerRef.current = null;
+      }
+    };
+  }, [currentStepIndex, isPlaying, autoAdvance]);
 
   // Auto-advance after 3 rounds of 6 taps (and spoken guidance has finished)
   useEffect(() => {
@@ -255,20 +431,19 @@ const EFTTapping: React.FC = () => {
     const roundsCompleted = tapCount >= requiredTaps;
     const readyToAdvance = roundsCompleted && (voiceFinishedForStep || isMuted);
 
-    if (!readyToAdvance) return;
+    if (!readyToAdvance || advanceTimerRef.current !== null) return;
 
     setCompletedSteps((prev) => new Set(prev).add(currentStep.id));
 
-    const timer = window.setTimeout(() => {
+    advanceTimerRef.current = window.setTimeout(() => {
+      advanceTimerRef.current = null;
       if (currentStepIndex < EFT_STEPS.length - 1) {
         setCurrentStepIndex((prev) => prev + 1);
       } else {
         setIsPlaying(false);
         setRoundComplete(true);
       }
-    }, 650);
-
-    return () => window.clearTimeout(timer);
+    }, 500);
   }, [autoAdvance, currentStep, currentStepIndex, isMuted, isPlaying, tapCount, voiceFinishedForStep]);
 
   // Optional Mirror Camera setup & cleanup
@@ -369,6 +544,7 @@ const EFTTapping: React.FC = () => {
   }, [cameraError, currentStep, showCamera]);
 
   const handleTogglePlay = () => {
+    ensureUnlockedAudioContext();
     if (isPlaying) {
       setIsPlaying(false);
       stopVoicePlayback();
@@ -383,11 +559,13 @@ const EFTTapping: React.FC = () => {
   };
 
   const handleSelectStep = (index: number) => {
+    ensureUnlockedAudioContext();
+    const targetStep = EFT_STEPS[index];
     setRoundComplete(false);
-    setTapCount(0);
+    setTapProgress({ stepId: targetStep.id, count: 0 });
     setCurrentStepIndex(index);
     if (!isPlaying && !isMuted) {
-      speakStep(EFT_STEPS[index]);
+      void speakStep(targetStep);
     }
   };
 
@@ -409,21 +587,26 @@ const EFTTapping: React.FC = () => {
   };
 
   const handleRestartRound = () => {
+    ensureUnlockedAudioContext();
     setRoundComplete(false);
     setCompletedSteps(new Set());
-    setTapCount(0);
+    setTapProgress({ stepId: EFT_STEPS[0].id, count: 0 });
     setCurrentStepIndex(0);
     setIsPlaying(true);
   };
 
   const handleTapBeat = useCallback(() => {
-    setTapCount((prev) => prev + 1);
-  }, []);
+    setTapProgress((prev) =>
+      prev.stepId === currentStep.id
+        ? { stepId: currentStep.id, count: prev.count + 1 }
+        : { stepId: currentStep.id, count: 1 }
+    );
+  }, [currentStep.id]);
 
   return (
     <div className="max-w-6xl mx-auto space-y-5">
-      {/* Persistent Audio Element for kind non-robotic guided voice */}
-      <audio ref={voiceAudioRef} preload="auto" className="hidden" />
+      {/* Fallback Audio Element */}
+      <audio ref={fallbackAudioRef} preload="auto" className="hidden" />
 
       {/* Compact Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -601,7 +784,10 @@ const EFTTapping: React.FC = () => {
               </button>
 
               <button
-                onClick={() => speakStep(currentStep)}
+                onClick={() => {
+                  ensureUnlockedAudioContext();
+                  void speakStep(currentStep);
+                }}
                 disabled={isMuted}
                 title="Repeat voice guidance"
                 aria-label="Repeat voice guidance"
@@ -611,7 +797,10 @@ const EFTTapping: React.FC = () => {
               </button>
 
               <button
-                onClick={() => setIsMuted((prev) => !prev)}
+                onClick={() => {
+                  ensureUnlockedAudioContext();
+                  setIsMuted((prev) => !prev);
+                }}
                 title={isMuted ? 'Unmute voice' : 'Mute voice'}
                 aria-label={isMuted ? 'Unmute voice' : 'Mute voice'}
                 className={`w-[46px] h-[46px] rounded-xl transition-colors flex items-center justify-center shrink-0 ${

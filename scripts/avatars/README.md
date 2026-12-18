@@ -24,6 +24,8 @@ After every render, master the voice once so all points share the same loudness 
 python scripts/avatars/master_voice.py maya
 ```
 
+After re-rendering only some points, pass the same list (for example `--steps eyebrow,side-eye`) so clips that were already mastered are left alone.
+
 All eight cues in public/audio/eft must come from one voice (scripts/generate-eft-audio.mjs uses Gemini "Kore") or the instructor will sound like a different person between points. Regenerating a cue requires re-rendering that point.
 
 The older build_avatar_videos.py builds silent motion studies. Running its renderer on the same avatar may overwrite the talking media.

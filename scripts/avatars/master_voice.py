@@ -6,6 +6,7 @@ lip sync baked in by build_talking_avatar.py is untouched. Run it once per
 render: every pass stacks the tone EQ again.
 
     python scripts/avatars/master_voice.py maya
+    python scripts/avatars/master_voice.py maya --steps eyebrow,side-eye
 """
 from __future__ import annotations
 
@@ -98,12 +99,19 @@ def master(path: Path) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("avatar", nargs="?", default="maya")
+    ap.add_argument("--steps", default="", help="Comma-separated subset of steps")
     ap.add_argument("--skip-cues", action="store_true", help="Leave public/audio/eft untouched")
+    ap.add_argument("--skip-videos", action="store_true", help="Leave the avatar videos untouched")
     args = ap.parse_args()
 
-    clips = sorted((ROOT / "public" / "avatars" / args.avatar / "videos").glob("*.mp4"))
+    steps = {s for s in args.steps.split(",") if s}
+    clips = []
+    if not args.skip_videos:
+        clips += sorted((ROOT / "public" / "avatars" / args.avatar / "videos").glob("*.mp4"))
     if not args.skip_cues:
         clips += sorted((ROOT / "public" / "audio" / "eft").glob("*.mp3"))
+    if steps:
+        clips = [c for c in clips if c.stem in steps]
     for clip in clips:
         master(clip)
 

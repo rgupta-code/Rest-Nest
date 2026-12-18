@@ -161,8 +161,8 @@ export const EFT_AVATARS: EFTAvatar[] = [
     },
     speechDurations: {
       'karate-chop': 11.6,
-      eyebrow: 6.1,
-      'side-eye': 6.7,
+      eyebrow: 6.4,
+      'side-eye': 7.0,
       'under-eye': 8.2,
       'under-nose': 9.5,
       chin: 7.7,
@@ -182,6 +182,9 @@ export const EFT_AVATARS: EFTAvatar[] = [
     media: {},
   },
 ];
+
+/** Playback level shared by every instructor so the voice never jumps in volume. */
+export const INSTRUCTOR_VOICE_VOLUME = 0.92;
 
 export const DEFAULT_AVATAR_ID = 'maya';
 export const AVATAR_STORAGE_KEY = 'restnest.eft.avatar';

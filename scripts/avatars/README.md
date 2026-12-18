@@ -18,6 +18,14 @@ To iterate on poses with unchanged audio, portrait and expression settings, keep
 python scripts/avatars/build_talking_avatar.py maya --cache "$CACHE" --reuse --steps karate-chop,under-nose
 ```
 
+After every render, master the voice once so all points share the same loudness and soft, warm tone. Only the audio is re-encoded, so lip sync is unchanged.
+
+```sh
+python scripts/avatars/master_voice.py maya
+```
+
+All eight cues in public/audio/eft must come from one voice (scripts/generate-eft-audio.mjs uses Gemini "Kore") or the instructor will sound like a different person between points. Regenerating a cue requires re-rendering that point.
+
 The older build_avatar_videos.py builds silent motion studies. Running its renderer on the same avatar may overwrite the talking media.
 
 ## Add another instructor

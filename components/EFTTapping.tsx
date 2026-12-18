@@ -20,6 +20,7 @@ import {
   AVATAR_PREFS_STORAGE_KEY,
   AVATAR_STORAGE_KEY,
   EFT_AVATARS,
+  INSTRUCTOR_VOICE_VOLUME,
   STUDIO_MOODS,
   getAvatar,
   getStudioMood,
@@ -53,34 +54,6 @@ const PACE_OPTIONS = [
   { id: 'steady', label: 'Steady', playbackRate: 1 },
   { id: 'brisk', label: 'Brisk', playbackRate: 1.2 },
 ] as const;
-
-function pickSereneFallbackVoice(): SpeechSynthesisVoice | null {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-    return null;
-  }
-  const voices = window.speechSynthesis.getVoices();
-  if (!voices.length) return null;
-
-  const preferredPatterns = [
-    'Microsoft Ava Online (Natural)',
-    'Microsoft Aria Online (Natural)',
-    'Microsoft Jenny Online (Natural)',
-    'Google UK English Female',
-    'Google US English',
-    'Samantha',
-    'Serena',
-    'Ava',
-    'Moira',
-    'Karen',
-  ];
-
-  for (const pattern of preferredPatterns) {
-    const match = voices.find((v) => v.name.includes(pattern));
-    if (match) return match;
-  }
-
-  return voices.find((v) => v.lang.toLowerCase().startsWith('en')) || voices[0];
-}
 
 const getMotionScore = (
   prevFrame: Uint8ClampedArray,
@@ -303,10 +276,6 @@ const EFTTapping: React.FC = () => {
       fallbackAudioRef.current.onplaying = null;
     }
 
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-
     setIsSpeaking(false);
     setSpeechLevel(0);
   }, []);
@@ -352,56 +321,27 @@ const EFTTapping: React.FC = () => {
         setVoiceCompletion({ stepId: step.id, finished: true });
       };
 
+      // Only the recorded instructor voice is ever played. A synthesized system
+      // voice would sound like a different person partway through the session,
+      // so if the recording cannot play the step continues silently.
       const fallbackSpeak = () => {
         if (speakRequestIdRef.current !== requestId) return;
-
-        // Try HTMLAudioElement first, then Web Speech API
         const el = fallbackAudioRef.current;
-        if (el) {
-          el.src = step.audioUrl;
-          el.volume = 0.92;
-          el.onplaying = () => {
-            if (speakRequestIdRef.current !== requestId) return;
-            setIsSpeaking(true);
-            startCadence();
-          };
-          el.onended = finish;
-          el.onerror = () => {
-            if (speakRequestIdRef.current !== requestId) return;
-            runSpeechSynthFallback();
-          };
-          safetyEndTimerRef.current = window.setTimeout(finish, 15000);
-          void el.play().catch(() => {
-            if (speakRequestIdRef.current !== requestId) return;
-            runSpeechSynthFallback();
-          });
-          return;
-        }
-
-        runSpeechSynthFallback();
-      };
-
-      const runSpeechSynthFallback = () => {
-        if (speakRequestIdRef.current !== requestId) return;
-        if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        if (!el) {
           finish();
           return;
         }
-        const utterance = new SpeechSynthesisUtterance(step.spokenGuidance);
-        const voice = pickSereneFallbackVoice();
-        if (voice) utterance.voice = voice;
-        utterance.rate = 0.85;
-        utterance.pitch = 0.96;
-        utterance.volume = 0.88;
-        utterance.onstart = () => {
+        el.src = step.audioUrl;
+        el.volume = INSTRUCTOR_VOICE_VOLUME;
+        el.onplaying = () => {
           if (speakRequestIdRef.current !== requestId) return;
           setIsSpeaking(true);
           startCadence();
         };
-        utterance.onend = finish;
-        utterance.onerror = finish;
-        safetyEndTimerRef.current = window.setTimeout(finish, 14000);
-        window.speechSynthesis.speak(utterance);
+        el.onended = finish;
+        el.onerror = finish;
+        safetyEndTimerRef.current = window.setTimeout(finish, 15000);
+        void el.play().catch(finish);
       };
 
       try {
@@ -428,7 +368,7 @@ const EFTTapping: React.FC = () => {
         source.buffer = audioBuffer;
 
         const gainNode = ctx.createGain();
-        gainNode.gain.value = 0.92;
+        gainNode.gain.value = INSTRUCTOR_VOICE_VOLUME;
         source.connect(gainNode);
         gainNode.connect(ctx.destination);
 

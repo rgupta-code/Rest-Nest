@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
 import { EFT_STEPS, EFTStep } from '../types';
-import { EFTAvatar, StudioMood, resolveStepMedia } from '../avatars';
+import { EFTAvatar, INSTRUCTOR_VOICE_VOLUME, StudioMood, resolveStepMedia } from '../avatars';
 
 interface EFTInstructorStageProps {
   avatar: EFTAvatar;
@@ -77,7 +77,10 @@ const EFTInstructorStage: React.FC<EFTInstructorStageProps> = ({
     const video = videoRef.current;
     if (!video) return;
 
+    // Pace changes must not shift the instructor's pitch.
+    video.preservesPitch = true;
     video.playbackRate = playbackRate;
+    video.volume = INSTRUCTOR_VOICE_VOLUME;
     video.muted = !hasSyncedAudio || isMuted;
 
     if (!isPlaying) {

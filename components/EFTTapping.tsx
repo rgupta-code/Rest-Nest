@@ -10,14 +10,48 @@ import {
   Camera,
   CheckCircle2,
   X,
+  Sparkles,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { EFT_STEPS, EFTStep } from '../types';
+import EFTFilmedDemo from './EFTFilmedDemo';
 import EFTInstructorStage from './EFTInstructorStage';
+import {
+  AVATAR_PREFS_STORAGE_KEY,
+  AVATAR_STORAGE_KEY,
+  EFT_AVATARS,
+  STUDIO_MOODS,
+  getAvatar,
+  getStudioMood,
+} from '../avatars';
+
+function readStoredAvatarId(): string | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage.getItem(AVATAR_STORAGE_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
+function readStoredPrefs(): { moodId: string; showGuideRing: boolean } {
+  try {
+    if (typeof window === 'undefined') return { moodId: 'navy', showGuideRing: true };
+    const raw = window.localStorage.getItem(AVATAR_PREFS_STORAGE_KEY);
+    if (!raw) return { moodId: 'navy', showGuideRing: true };
+    const parsed = JSON.parse(raw);
+    return {
+      moodId: typeof parsed.moodId === 'string' ? parsed.moodId : 'navy',
+      showGuideRing: typeof parsed.showGuideRing === 'boolean' ? parsed.showGuideRing : true,
+    };
+  } catch {
+    return { moodId: 'navy', showGuideRing: true };
+  }
+}
 
 const PACE_OPTIONS = [
   { id: 'slow', label: 'Slow', playbackRate: 0.9 },
-  { id: 'steady', label: 'Steady', playbackRate: 1.15 },
-  { id: 'brisk', label: 'Brisk', playbackRate: 1.4 },
+  { id: 'steady', label: 'Steady', playbackRate: 1 },
+  { id: 'brisk', label: 'Brisk', playbackRate: 1.2 },
 ] as const;
 
 function pickSereneFallbackVoice(): SpeechSynthesisVoice | null {
@@ -86,7 +120,43 @@ const EFTTapping: React.FC = () => {
   });
   const [completedSteps, setCompletedSteps] = useState<Set<string>>(new Set());
   const [roundComplete, setRoundComplete] = useState(false);
+  const [avatarId, setAvatarId] = useState<string>(() => getAvatar(readStoredAvatarId()).id);
+  const [moodId, setMoodId] = useState<string>(() => readStoredPrefs().moodId);
+  const [showGuideRing, setShowGuideRing] = useState<boolean>(() => readStoredPrefs().showGuideRing);
+  const [showDemo, setShowDemo] = useState(false);
+  const [showCustomize, setShowCustomize] = useState(false);
+  const [restartSignal, setRestartSignal] = useState(0);
+  const avatar = getAvatar(avatarId);
+  const studioMood = getStudioMood(moodId);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(AVATAR_STORAGE_KEY, avatarId);
+    } catch {
+      // Storage may be unavailable (private mode); preference just won't persist
+    }
+  }, [avatarId]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        AVATAR_PREFS_STORAGE_KEY,
+        JSON.stringify({ moodId, showGuideRing })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [moodId, showGuideRing]);
+
+  // Warm the browser cache with the selected avatar's posters so step switches are instant
+  useEffect(() => {
+    Object.values(avatar.media).forEach((m) => {
+      if (m?.posterUrl) {
+        const img = new Image();
+        img.src = m.posterUrl;
+      }
+    });
+  }, [avatar]);
   // Kind studio-recorded AI voice playback state
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [speechLevel, setSpeechLevel] = useState(0);
@@ -388,18 +458,37 @@ const EFTTapping: React.FC = () => {
     }
   }, [currentStep.id, isMuted, stopVoicePlayback]);
 
-  // Speak step whenever playing & step changes
+  useEffect(() => {
+    setTapProgress({ stepId: currentStep.id, count: 0 });
+    setVoiceCompletion({ stepId: currentStep.id, finished: false });
+  }, [currentStep.id, avatar.id, restartSignal]);
+
+  // Speak step whenever playing & step changes (only for avatars without embedded lip-synced audio)
   useEffect(() => {
     if (!isPlaying) return;
 
-    setTapProgress({ stepId: currentStep.id, count: 0 });
-    setVoiceCompletion({ stepId: currentStep.id, finished: isMuted });
+
+    if (avatar.hasSyncedAudio) {
+      stopVoicePlayback();
+      return;
+    }
 
     if (!isMuted) {
       void speakStep(currentStep);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentStepIndex, isPlaying]);
+  }, [currentStepIndex, isPlaying, avatar.id, restartSignal]);
+
+  // Animate waveform bars smoothly when a synced-audio avatar is speaking
+  useEffect(() => {
+    if (!avatar.hasSyncedAudio || !isSpeaking) return;
+    let phase = 0;
+    const id = window.setInterval(() => {
+      phase += 0.48;
+      setSpeechLevel(0.28 + Math.abs(Math.sin(phase)) * 0.56);
+    }, 75);
+    return () => window.clearInterval(id);
+  }, [avatar.hasSyncedAudio, isSpeaking]);
 
   // Clean up audio context and timers on unmount
   useEffect(() => {
@@ -422,7 +511,7 @@ const EFTTapping: React.FC = () => {
         advanceTimerRef.current = null;
       }
     };
-  }, [currentStepIndex, isPlaying, autoAdvance]);
+  }, [currentStepIndex, isPlaying, autoAdvance, restartSignal, avatar.id]);
 
   // Auto-advance after 3 rounds of 6 taps (and spoken guidance has finished)
   useEffect(() => {
@@ -443,7 +532,7 @@ const EFTTapping: React.FC = () => {
         setIsPlaying(false);
         setRoundComplete(true);
       }
-    }, 500);
+    }, 250);
   }, [autoAdvance, currentStep, currentStepIndex, isMuted, isPlaying, tapCount, voiceFinishedForStep]);
 
   // Optional Mirror Camera setup & cleanup
@@ -563,8 +652,9 @@ const EFTTapping: React.FC = () => {
     const targetStep = EFT_STEPS[index];
     setRoundComplete(false);
     setTapProgress({ stepId: targetStep.id, count: 0 });
+    if (index === currentStepIndex) setRestartSignal(n => n + 1);
     setCurrentStepIndex(index);
-    if (!isPlaying && !isMuted) {
+    if (!isPlaying && !isMuted && !avatar.hasSyncedAudio) {
       void speakStep(targetStep);
     }
   };
@@ -592,8 +682,18 @@ const EFTTapping: React.FC = () => {
     setCompletedSteps(new Set());
     setTapProgress({ stepId: EFT_STEPS[0].id, count: 0 });
     setCurrentStepIndex(0);
+    setRestartSignal(n => n + 1);
     setIsPlaying(true);
   };
+
+  const handleSyncedSpeechChange = useCallback(
+    (speaking: boolean, finished: boolean) => {
+      setIsSpeaking(speaking);
+      if (!speaking) setSpeechLevel(0);
+      setVoiceCompletion({ stepId: currentStep.id, finished });
+    },
+    [currentStep.id]
+  );
 
   const handleTapBeat = useCallback(() => {
     setTapProgress((prev) =>
@@ -604,17 +704,156 @@ const EFTTapping: React.FC = () => {
   }, [currentStep.id]);
 
   return (
-    <div className="max-w-6xl mx-auto space-y-5">
+    <div className="max-w-[1000px] mx-auto space-y-5">
       {/* Fallback Audio Element */}
       <audio ref={fallbackAudioRef} preload="auto" className="hidden" />
 
+      {showDemo && <EFTFilmedDemo onClose={() => setShowDemo(false)} />}
+
       {/* Compact Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <h2 className="font-display text-3xl font-medium text-serene-ink tracking-tight">
-          EFT Tapping
-        </h2>
+        <div className="flex items-center justify-between gap-3 sm:flex-col sm:items-start sm:gap-0 shrink-0">
+          <h2 className="font-display text-3xl font-medium text-serene-ink tracking-tight">
+            EFT Tapping
+          </h2>
+          <button
+            onClick={() => {
+              setIsPlaying(false);
+              stopVoicePlayback();
+              setShowCustomize(false);
+              setShowDemo(true);
+            }}
+            className="flex items-center gap-1.5 py-1.5 text-xs font-semibold text-brand-700 hover:underline"
+          >
+            <Play size={14} fill="currentColor" /> Filmed demo
+          </button>
+        </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          {/* Instructor Avatar Picker */}
+          <div
+            role="radiogroup"
+            aria-label="Choose instructor"
+            className="inline-flex items-center p-1 rounded-xl bg-serene-mist border border-serene-border"
+          >
+            {EFT_AVATARS.map((option) => {
+              const selected = option.id === avatar.id;
+              return (
+                <button
+                  key={option.id}
+                  role="radio"
+                  aria-checked={selected}
+                  data-testid={`avatar-option-${option.id}`}
+                  title={`${option.name} · ${option.tagline}`}
+                  onClick={() => setAvatarId(option.id)}
+                  className={`inline-flex items-center gap-2 pl-1 pr-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 min-h-[36px] ${
+                    selected
+                      ? 'bg-white text-brand-700 shadow-sm'
+                      : 'text-serene-muted hover:text-serene-ink'
+                  }`}
+                >
+                  {option.thumbnailUrl ? (
+                    <img
+                      src={option.thumbnailUrl}
+                      alt=""
+                      className="w-7 h-7 rounded-md object-cover object-top"
+                    />
+                  ) : (
+                    <span className="w-7 h-7 rounded-md bg-brand-100 text-brand-700 flex items-center justify-center">
+                      <Sparkles size={14} />
+                    </span>
+                  )}
+                  {option.name}
+                </button>
+              );
+            })}
+          </div>
+          {/* Customize Avatar Popover Trigger */}
+          <div className="relative">
+            <button
+              onClick={() => setShowCustomize((prev) => !prev)}
+              data-testid="avatar-customize-btn"
+              aria-expanded={showCustomize}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 min-h-[44px] ${
+                showCustomize
+                  ? 'bg-brand-600 text-white border-brand-600'
+                  : 'bg-white text-serene-ink border-serene-border hover:bg-serene-mist'
+              }`}
+            >
+              <SlidersHorizontal size={15} />
+              Customize
+            </button>
+
+            {showCustomize && (
+              <div
+                data-testid="avatar-customize-panel"
+                className="absolute right-0 mt-2 w-72 rounded-2xl bg-white border border-serene-border shadow-xl p-4 z-30 space-y-4"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-serene-muted">
+                    Avatar Studio
+                  </span>
+                  <button
+                    onClick={() => setShowCustomize(false)}
+                    aria-label="Close customization panel"
+                    className="p-1 rounded-lg text-serene-muted hover:text-serene-ink hover:bg-serene-mist"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+
+                {avatar.style === 'photoreal' && (
+                  <div className="space-y-2">
+                    <span className="text-xs font-medium text-serene-ink block">
+                      Studio Lighting
+                    </span>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {STUDIO_MOODS.map((m) => (
+                        <button
+                          key={m.id}
+                          data-testid={`mood-option-${m.id}`}
+                          onClick={() => setMoodId(m.id)}
+                          className={`flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-medium border transition-colors ${
+                            moodId === m.id
+                              ? 'border-brand-600 bg-brand-50 text-brand-800'
+                              : 'border-serene-border text-serene-muted hover:text-serene-ink hover:bg-serene-mist'
+                          }`}
+                        >
+                          <span
+                            className="w-3.5 h-3.5 rounded-full shrink-0 border border-black/15"
+                            style={{ backgroundColor: m.swatch }}
+                          />
+                          <span className="truncate">{m.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <label className="flex items-center justify-between gap-3 cursor-pointer select-none pt-1">
+                  <div>
+                    <span className="text-xs font-medium text-serene-ink block">
+                      Meridian Beat Pulse
+                    </span>
+                    <span className="text-[11px] text-serene-muted">
+                      Subtle ring on each tap
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={showGuideRing}
+                    onChange={(e) => setShowGuideRing(e.target.checked)}
+                    className="rounded border-serene-border text-brand-600 focus:ring-brand-500"
+                  />
+                </label>
+
+                <div className="pt-2 border-t border-serene-border text-[11px] text-serene-muted leading-relaxed">
+                  Add custom instructors anytime via <code className="text-serene-ink">avatars.ts</code> &amp; the talking-avatar builder pipeline.
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Pace Segmented Control */}
           <div className="inline-flex items-center p-1 rounded-xl bg-serene-mist border border-serene-border">
             {PACE_OPTIONS.map((option) => (
@@ -647,10 +886,14 @@ const EFTTapping: React.FC = () => {
       </div>
 
       {/* Main Two-Zone Interactive Stage + Guided Deck */}
-      <div className="grid lg:grid-cols-12 gap-6 items-stretch">
-        {/* Left Zone: Pre-Recorded Silent Video Instructor Stage */}
-        <div className="lg:col-span-7 flex flex-col gap-4">
+      <div className="grid lg:grid-cols-[minmax(0,450px)_minmax(0,1fr)] gap-6 items-start">
+        {/* Instructor and optional camera mirror */}
+        <div className="w-full max-w-[450px] mx-auto min-w-0 flex flex-col gap-4">
           <EFTInstructorStage
+            avatar={avatar}
+            studioMood={studioMood}
+            showGuideRing={showGuideRing}
+            restartSignal={restartSignal}
             currentStep={currentStep}
             stepIndex={currentStepIndex}
             isPlaying={isPlaying}
@@ -660,6 +903,7 @@ const EFTTapping: React.FC = () => {
             playbackRate={currentPace.playbackRate}
             tapCount={tapCount}
             onTapBeat={handleTapBeat}
+            onSyncedSpeechChange={handleSyncedSpeechChange}
           />
 
           {/* Optional Practice Camera Mirror Drawer */}
@@ -713,7 +957,7 @@ const EFTTapping: React.FC = () => {
         </div>
 
         {/* Right Zone: Concise Guided Controls & Affirmation */}
-        <div className="lg:col-span-5 bg-white rounded-3xl border border-serene-border p-6 flex flex-col justify-between gap-5">
+        <div className="w-full min-w-0 bg-white rounded-3xl border border-serene-border p-6 flex flex-col justify-between gap-5">
           <div className="space-y-5">
             {/* Step Metadata & Concise Cue */}
             <div>
@@ -786,7 +1030,13 @@ const EFTTapping: React.FC = () => {
               <button
                 onClick={() => {
                   ensureUnlockedAudioContext();
-                  void speakStep(currentStep);
+                  if (avatar.hasSyncedAudio) {
+                    setTapProgress({ stepId: currentStep.id, count: 0 });
+                    setRestartSignal((n) => n + 1);
+                    setIsPlaying(true);
+                  } else {
+                    void speakStep(currentStep);
+                  }
                 }}
                 disabled={isMuted}
                 title="Repeat voice guidance"

@@ -1,8 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
 import { EFT_STEPS, EFTStep } from '../types';
+import { EFTAvatar, StudioMood, resolveStepMedia } from '../avatars';
 
 interface EFTInstructorStageProps {
+  avatar: EFTAvatar;
+  studioMood: StudioMood;
+  showGuideRing: boolean;
+  restartSignal: number;
   currentStep: EFTStep;
   stepIndex: number;
   isPlaying: boolean;
@@ -12,9 +17,14 @@ interface EFTInstructorStageProps {
   playbackRate: number;
   tapCount: number;
   onTapBeat?: () => void;
+  onSyncedSpeechChange?: (speaking: boolean, finished: boolean) => void;
 }
 
 const EFTInstructorStage: React.FC<EFTInstructorStageProps> = ({
+  avatar,
+  studioMood,
+  showGuideRing,
+  restartSignal,
   currentStep,
   stepIndex,
   isPlaying,
@@ -24,10 +34,18 @@ const EFTInstructorStage: React.FC<EFTInstructorStageProps> = ({
   playbackRate,
   tapCount,
   onTapBeat,
+  onSyncedSpeechChange,
 }) => {
+  const stageRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const media = resolveStepMedia(avatar, currentStep);
+  const isPhotoreal = avatar.style === 'photoreal';
+  const hasSyncedAudio = avatar.hasSyncedAudio;
+  const videoKey = `${avatar.id}:${currentStep.id}`;
   const onTapBeatRef = useRef(onTapBeat);
   onTapBeatRef.current = onTapBeat;
+  const onSyncedSpeechRef = useRef(onSyncedSpeechChange);
+  onSyncedSpeechRef.current = onSyncedSpeechChange;
 
   const [beatPulse, setBeatPulse] = useState(0);
 
@@ -38,45 +56,21 @@ const EFTInstructorStage: React.FC<EFTInstructorStageProps> = ({
     lastBeatAt: 0,
   });
 
-  // Reset sync & jump to poised peak frame when switching meridian point
+  // On small screens the playback controls sit below the instructor.
   useEffect(() => {
-    const video = videoRef.current;
+    if (isPlaying && window.matchMedia('(max-width: 767px)').matches) {
+      stageRef.current?.scrollIntoView({ block: 'center' });
+    }
+  }, [isPlaying, videoKey, restartSignal]);
+
+  // Each clip starts on its poster. Only a point change or explicit
+  // restart rewinds the media clock. Pause, pace and mute preserve it.
+  useEffect(() => {
     syncRef.current = { lastTime: 0, loops: 0, emittedTaps: 0, lastBeatAt: 0 };
     setBeatPulse(0);
-
-    if (!video) return;
-
-    const prepareVideo = () => {
-      video.playbackRate = playbackRate;
-      if (isPlaying) {
-        video.currentTime = 0;
-        syncRef.current.lastTime = 0;
-        void video.play().catch(() => {});
-      } else {
-        video.pause();
-        // Show the first tap-contact frame when paused so the exact target pose is clear
-        video.currentTime = 0.4;
-      }
-    };
-
-    if (video.readyState >= 1) {
-      prepareVideo();
-    } else {
-      video.addEventListener('loadedmetadata', prepareVideo, { once: true });
-      return () => video.removeEventListener('loadedmetadata', prepareVideo);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentStep.id]);
-
-  // Update playback rate smoothly when pace changes
-  useEffect(() => {
-    if (videoRef.current) {
-      videoRef.current.playbackRate = playbackRate;
-    }
-  }, [playbackRate]);
-
-  const tapCountRef = useRef(tapCount);
-  tapCountRef.current = tapCount;
+    const video = videoRef.current;
+    if (video && video.currentTime !== 0) video.currentTime = 0;
+  }, [videoKey, restartSignal]);
 
   // Play / pause video & synchronize tap beats directly to video.currentTime
   useEffect(() => {
@@ -84,26 +78,34 @@ const EFTInstructorStage: React.FC<EFTInstructorStageProps> = ({
     if (!video) return;
 
     video.playbackRate = playbackRate;
+    video.muted = !hasSyncedAudio || isMuted;
 
     if (!isPlaying) {
       video.pause();
       setBeatPulse(0);
+      if (hasSyncedAudio) {
+        onSyncedSpeechRef.current?.(false, false);
+      }
       return;
     }
 
-    // Start from the beginning of the tap cycle if resuming from idle
-    if (tapCountRef.current === 0 && video.paused) {
-      video.currentTime = 0;
-      syncRef.current = { lastTime: 0, loops: 0, emittedTaps: 0, lastBeatAt: 0 };
-    }
-    void video.play().catch(() => {});
+    let cancelled = false;
+    void video.play().catch((err: DOMException) => {
+      if (cancelled || err.name !== 'NotAllowedError') return;
+      video.muted = true;
+      void video.play().catch(() => {});
+    });
 
     let rafId = 0;
-    const VIDEO_TAPS_PER_LOOP = 3;
+    const VIDEO_TAPS_PER_LOOP = avatar.loop.tapsPerLoop;
+    const FALLBACK_DURATION = avatar.loop.durationSec;
+    const speechEndSec = media.speechDurationSec ?? 10.0;
+    let lastSpeaking: boolean | undefined;
+    let lastFinished = false;
 
     const trackVideoSync = (now: number) => {
       if (video.readyState >= 2 && !video.paused) {
-        const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 2.4;
+        const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : FALLBACK_DURATION;
         const tapSlotDur = duration / VIDEO_TAPS_PER_LOOP;
         const curr = video.currentTime;
         const sync = syncRef.current;
@@ -115,13 +117,23 @@ const EFTInstructorStage: React.FC<EFTInstructorStageProps> = ({
         sync.lastTime = curr;
 
         const unwrapped = sync.loops * duration + curr;
-        // Contact peaks occur cleanly at 0.5, 1.5, 2.5 of each tap slot (0.40s, 1.20s, 2.00s)
+        // Contact peaks occur cleanly at 0.5, 1.5, 2.5 of each tap slot (0.40s, 1.20s, 2.00s...)
         const targetTaps = Math.floor((unwrapped + tapSlotDur * 0.5) / tapSlotDur);
 
         while (sync.emittedTaps < targetTaps) {
           sync.emittedTaps += 1;
           sync.lastBeatAt = now;
           onTapBeatRef.current?.();
+        }
+
+        if (hasSyncedAudio) {
+          const speakingNow = !video.muted && curr >= 0.2 && curr <= speechEndSec;
+          const finishedNow = isMuted || sync.loops > 0 || curr >= speechEndSec;
+          if (speakingNow !== lastSpeaking || finishedNow !== lastFinished) {
+            lastSpeaking = speakingNow;
+            lastFinished = finishedNow;
+            onSyncedSpeechRef.current?.(speakingNow, finishedNow);
+          }
         }
 
         const elapsedSinceBeat = now - sync.lastBeatAt;
@@ -136,8 +148,11 @@ const EFTInstructorStage: React.FC<EFTInstructorStageProps> = ({
     };
 
     rafId = requestAnimationFrame(trackVideoSync);
-    return () => cancelAnimationFrame(rafId);
-  }, [currentStep.id, isPlaying, playbackRate]);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [videoKey, restartSignal, isPlaying, playbackRate, isMuted, hasSyncedAudio, avatar.loop.tapsPerLoop, avatar.loop.durationSec, media.speechDurationSec]);
 
   const tapsPerRound = currentStep.tapsPerRound;
   const maxRounds = currentStep.recommendedRounds;
@@ -155,9 +170,20 @@ const EFTInstructorStage: React.FC<EFTInstructorStageProps> = ({
   const waveBars = [0.45, 0.85, 1.0, 0.72, 0.48];
 
   return (
-    <div className="relative rounded-3xl overflow-hidden bg-[#0e2647] border border-brand-800/30 shadow-xl flex flex-col justify-between min-h-[500px] lg:min-h-[580px]">
+    <div
+      ref={stageRef}
+      data-testid="eft-stage"
+      data-avatar={avatar.id}
+      className="relative rounded-3xl overflow-hidden bg-[#0e2647] border border-brand-800/30 shadow-xl flex flex-col justify-between min-h-[500px] lg:min-h-[580px]"
+    >
       {/* Minimal Top Bar */}
-      <div className="relative z-10 flex items-center justify-between px-6 pt-5 pb-2 text-brand-100/90">
+      <div
+        className={`z-10 flex items-center justify-between px-6 pt-5 pb-2 text-brand-100/90 ${
+          isPhotoreal
+            ? 'absolute inset-x-0 top-0 pb-8 bg-gradient-to-b from-[#081a33]/85 via-[#081a33]/40 to-transparent'
+            : 'relative'
+        }`}
+      >
         <span className="text-xs font-medium tracking-wide tabular-nums">
           Point {stepIndex + 1} / {EFT_STEPS.length}
         </span>
@@ -193,25 +219,77 @@ const EFTInstructorStage: React.FC<EFTInstructorStageProps> = ({
         </div>
       </div>
 
-      {/* Silent Pre-Recorded Instructor Video Stage */}
-      <div className="relative flex-1 flex items-center justify-center px-2 bg-[#0b203d]">
-        <video
-          ref={videoRef}
-          key={currentStep.id}
-          src={currentStep.videoUrl}
-          muted
-          playsInline
-          loop
-          preload="auto"
-          aria-label={`Silent guided video demonstrating ${currentStep.name}`}
-          className="w-full h-full max-w-[440px] max-h-[480px] object-contain select-none pointer-events-none"
-        />
-      </div>
+      {/* Instructor Video Stage */}
+      {isPhotoreal ? (
+        <div
+          className="relative flex-1 w-full flex items-center justify-center overflow-hidden min-h-[460px] lg:min-h-[580px]"
+          style={{ background: studioMood.backdrop }}
+        >
+          <div
+            className="relative w-full max-w-[450px] mx-auto"
+            style={{ aspectRatio: String(avatar.aspectRatio) }}
+          >
+            <video
+              ref={videoRef}
+              key={videoKey}
+              src={media.videoUrl}
+              poster={media.posterUrl}
+              muted={!hasSyncedAudio || isMuted}
+              playsInline
+              loop
+              preload="auto"
+              data-testid="eft-avatar-video"
+              aria-label={`${avatar.name} demonstrating the ${currentStep.name} tapping point`}
+              className="absolute inset-0 w-full h-full object-cover select-none pointer-events-none"
+            />
+            {showGuideRing && media.focus && isPlaying && beatPulse > 0 && (
+              <span
+                aria-hidden="true"
+                className="absolute rounded-full border-2 border-sky-200/80 shadow-[0_0_16px_rgba(125,211,252,0.75)] pointer-events-none"
+                style={{
+                  left: `${media.focus.x}%`,
+                  top: `${media.focus.y}%`,
+                  width: `${20 + (1 - beatPulse) * 44}px`,
+                  height: `${20 + (1 - beatPulse) * 44}px`,
+                  opacity: beatPulse * 0.85,
+                  transform: 'translate(-50%, -50%)',
+                }}
+              />
+            )}
+          </div>
+          {studioMood.tintOverlay !== 'transparent' && (
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 pointer-events-none mix-blend-soft-light"
+              style={{ background: studioMood.tintOverlay }}
+            />
+          )}
+        </div>
+      ) : (
+        <div className="relative flex-1 flex items-center justify-center px-2 bg-[#0b203d]">
+          <video
+            ref={videoRef}
+            key={videoKey}
+            src={media.videoUrl}
+            muted
+            playsInline
+            loop
+            preload="auto"
+            data-testid="eft-avatar-video"
+            aria-label={`Silent guided video demonstrating ${currentStep.name}`}
+            className="w-full h-full max-w-[440px] max-h-[480px] object-contain select-none pointer-events-none"
+          />
+        </div>
+      )}
 
       {/* Quiet Scrim Footer with Synced Tap Circles */}
-      <div className="relative z-10 bg-gradient-to-t from-[#08172e] via-[#0a1d3a]/90 to-transparent px-6 pt-5 pb-5">
-        <div className="flex items-center justify-between gap-4">
-          <h3 className="font-display text-2xl font-medium text-white tracking-tight">
+      <div
+        className={`z-10 bg-gradient-to-t from-[#08172e] via-[#0a1d3a]/90 to-transparent px-6 pt-5 pb-5 ${
+          isPhotoreal ? 'absolute inset-x-0 bottom-0 pt-14' : 'relative'
+        }`}
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <h3 className="font-display text-xl sm:text-2xl font-medium text-white tracking-tight">
             {currentStep.name}
           </h3>
 
@@ -235,7 +313,7 @@ const EFTInstructorStage: React.FC<EFTInstructorStageProps> = ({
                 return (
                   <span
                     key={i}
-                    className={`h-3.5 w-3.5 rounded-full border transition-colors duration-100 ${
+                    className={`h-2.5 w-2.5 sm:h-3.5 sm:w-3.5 rounded-full border transition-colors duration-100 ${
                       filled
                         ? 'bg-sky-300 border-sky-100 shadow-[0_0_10px_rgba(125,211,252,0.8)]'
                         : 'bg-brand-900/50 border-sky-200/45'

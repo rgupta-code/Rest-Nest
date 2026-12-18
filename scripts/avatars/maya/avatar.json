@@ -1,0 +1,231 @@
+{
+  "id": "maya",
+  "name": "Maya",
+  "tagline": "Realistic instructor",
+  "render": {
+    "width": 720,
+    "height": 960,
+    "breathingScale": 0.004,
+    "crf": 19,
+    "sourceWidth": 864
+  },
+  "persona": "a warm, calm woman in her early 30s, natural skin texture with visible pores and subtle imperfections, minimal natural makeup, shoulder-length dark brown hair loosely tucked behind her ears, gentle soft closed-mouth smile, looking directly into the camera, wearing a simple soft dusty-blue linen top with a modest scoop neckline so the collarbones are visible",
+  "basePrompt": "Hyper-realistic DSLR photograph (not CGI, not illustration) of {persona}. Perfectly front-facing, symmetrical, centered, eye-level camera, framed from just above the top of the head down to mid-chest; both arms relaxed at her sides. Soft diffused studio key light from front-left with gentle fill and subtle rim light; plain seamless deep navy-blue studio backdrop (#12305a fading to #0a1c36) with a soft lighter glow behind her head. 85mm lens, f/2.8, sharp focus on the eyes. Portrait 3:4.",
+  "lockPrompt": "This is an image EDIT of the reference photo. Keep the exact same real woman (identical face, identity, skin texture, hairstyle, expression, eye direction), identical clothing, identical background and lighting, identical camera framing, crop, scale, head and body position, same aspect ratio. Only change her arm(s)/hand(s) as described. Must remain a hyper-realistic DSLR photograph with realistic hands and soft contact shadows.",
+  "liftedPrompt": "Edit the CONTACT image: move ONLY the tapping hand/fingertips straight back away from the touch point by about 3-4 cm (mid-tap), wrist slightly lifted. Everything else must stay pixel-identical.",
+  "blinkPrompt": "Edit the CONTACT image: change ONLY her eyes so both eyelids are naturally closed in a relaxed blink. Everything else must stay pixel-identical.",
+  "steps": {
+    "karate-chop": {
+      "prompt": "Both hands raised in front of her lower chest, centered. Her left hand (image-right) upright like a vertical blade, palm facing image-left; the four straight fingertips of her right hand (image-left) gently press the fleshy outer pinky-side edge of her left palm.",
+      "motion": {
+        "fingertip": [
+          565,
+          865
+        ],
+        "pivot": [
+          110,
+          1130
+        ],
+        "lift": [
+          -30,
+          -5
+        ],
+        "armRadius": 105,
+        "handRadius": 115,
+        "static": [
+          [
+            [
+              535,
+              600
+            ],
+            [
+              740,
+              600
+            ],
+            [
+              820,
+              1152
+            ],
+            [
+              565,
+              1152
+            ],
+            [
+              565,
+              920
+            ],
+            [
+              582,
+              892
+            ],
+            [
+              582,
+              855
+            ],
+            [
+              562,
+              825
+            ],
+            [
+              535,
+              815
+            ]
+          ]
+        ],
+        "inpaint": [
+          [
+            [
+              530,
+              815
+            ],
+            [
+              595,
+              815
+            ],
+            [
+              595,
+              930
+            ],
+            [
+              530,
+              930
+            ]
+          ]
+        ]
+      }
+    },
+    "eyebrow": {
+      "prompt": "Right hand (image-left) raised; pads of index and middle fingertips together gently touch the inner start of her right eyebrow beside the bridge of the nose. Eyes open.",
+      "motion": {
+        "fingertip": [
+          345,
+          335
+        ],
+        "pivot": [
+          110,
+          1010
+        ],
+        "lift": [
+          -22,
+          8
+        ],
+        "armRadius": 95,
+        "handRadius": 120
+      }
+    },
+    "side-eye": {
+      "prompt": "Right hand (image-left) raised; index and middle fingertips gently touch the bone just beside the outer corner of her right eye, temple side, not covering the eye.",
+      "motion": {
+        "fingertip": [
+          322,
+          352
+        ],
+        "pivot": [
+          105,
+          1060
+        ],
+        "lift": [
+          -24,
+          5
+        ],
+        "armRadius": 95,
+        "handRadius": 115
+      }
+    },
+    "under-eye": {
+      "prompt": "Right hand (image-left) raised; index and middle fingertips gently touch the top of the cheekbone directly below the pupil of her right eye.",
+      "motion": {
+        "fingertip": [
+          345,
+          402
+        ],
+        "pivot": [
+          125,
+          1100
+        ],
+        "lift": [
+          -22,
+          8
+        ],
+        "armRadius": 95,
+        "handRadius": 120
+      }
+    },
+    "under-nose": {
+      "prompt": "Right hand (image-left) raised; index and middle fingertips held horizontally gently touch the philtrum between nose and upper lip.",
+      "motion": {
+        "fingertip": [
+          405,
+          462
+        ],
+        "pivot": [
+          15,
+          830
+        ],
+        "lift": [
+          -24,
+          5
+        ],
+        "armRadius": 100,
+        "handRadius": 120
+      }
+    },
+    "chin": {
+      "prompt": "Right hand (image-left) raised; index and middle fingertips held horizontally gently touch the crease between lower lip and chin.",
+      "motion": {
+        "fingertip": [
+          445,
+          515
+        ],
+        "pivot": [
+          110,
+          1110
+        ],
+        "lift": [
+          -16,
+          18
+        ],
+        "armRadius": 95,
+        "handRadius": 125
+      }
+    },
+    "collarbone": {
+      "prompt": "Right hand (image-left) raised; index, middle and ring fingertips gently touch just below the inner end of her right collarbone, beside the neckline.",
+      "motion": {
+        "fingertip": [
+          380,
+          690
+        ],
+        "pivot": [
+          95,
+          1150
+        ],
+        "lift": [
+          -12,
+          18
+        ],
+        "armRadius": 100,
+        "handRadius": 125
+      }
+    },
+    "top-head": {
+      "prompt": "Right hand (image-left) raised over her head; flat pads of four fingers gently rest on the crown of her head, elbow out to the side.",
+      "motion": {
+        "fingertip": [
+          480,
+          150
+        ],
+        "pivot": [
+          25,
+          520
+        ],
+        "lift": [
+          -4,
+          -24
+        ],
+        "armRadius": 95,
+        "handRadius": 150
+      }
+    }
+  }
+}
